@@ -15,6 +15,7 @@ public class LearnerProfile {
 
     private String displayName = "SignBridge Learner";
     private String preferredLanguage = "ISL";
+    private String uiLanguage = "en";
     private Integer totalXp = 0;
     private Integer currentStreak = 1;
     private Integer dailyGoalMinutes = 15;
@@ -30,6 +31,8 @@ public class LearnerProfile {
     public void setDisplayName(String displayName) { this.displayName = displayName; }
     public String getPreferredLanguage() { return preferredLanguage; }
     public void setPreferredLanguage(String preferredLanguage) { this.preferredLanguage = preferredLanguage; }
+    public String getUiLanguage() { return uiLanguage; }
+    public void setUiLanguage(String uiLanguage) { this.uiLanguage = uiLanguage; }
     public Integer getTotalXp() { return totalXp; }
     public void setTotalXp(Integer totalXp) { this.totalXp = totalXp; }
     public Integer getCurrentStreak() { return currentStreak; }

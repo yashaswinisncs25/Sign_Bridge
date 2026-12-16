@@ -1,6 +1,7 @@
 package com.signbridge.service.impl;
 
 import com.signbridge.entity.Lesson;
+import com.signbridge.exception.ResourceNotFoundException;
 import com.signbridge.repository.CategoryRepository;
 import com.signbridge.repository.LessonRepository;
 import com.signbridge.service.LessonService;
@@ -28,7 +29,7 @@ public class LessonServiceImpl implements LessonService {
     @Override
     @Transactional(readOnly = true)
     public Lesson getLesson(Long id) {
-        return repository.findById(id).orElseThrow(() -> new IllegalArgumentException("Lesson not found: " + id));
+        return repository.findById(id).orElseThrow(() -> new ResourceNotFoundException("Lesson not found: " + id));
     }
 
     @Override

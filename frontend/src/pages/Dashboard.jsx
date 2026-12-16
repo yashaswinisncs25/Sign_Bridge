@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   ArrowRight,
@@ -7,14 +8,24 @@ import {
   CheckCircle2,
   Flame,
   GraduationCap,
+  Heart,
   Sparkles,
   Target,
   Trophy,
   Zap
 } from 'lucide-react'
 import { logPractice } from '../services/api'
+import { useLanguage } from '../context/LanguageContext'
+import { localizeCategory, localizeLesson } from '../i18n/contentTranslations'
+import ConfettiBurst from '../components/ConfettiBurst'
+import { playSuccessChime } from '../utils/soundEffects'
 
 export default function Dashboard({ dashboard, health, onRefresh, notify }) {
+  const { t, lang } = useLanguage()
+  const [cheerIdx, setCheerIdx] = useState(0)
+  const [moodReply, setMoodReply] = useState('')
+  const [celebrate, setCelebrate] = useState(false)
+
   const profile = dashboard?.profile || {
     displayName: 'Alex',
     preferredLanguage: 'ISL',
@@ -32,40 +43,44 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
   const goalMinutes = profile.dailyGoalMinutes || 15
   const todayMinutes = profile.todayMinutes || 0
   const goalPercent = Math.min(100, Math.round((todayMinutes / goalMinutes) * 100))
+  const leftMinutes = Math.max(0, goalMinutes - todayMinutes)
   const ringCircumference = 2 * Math.PI * 38
   const ringOffset = ringCircumference - (goalPercent / 100) * ringCircumference
 
-  const spotlight = dashboard?.spotlightLesson
-  const categories = dashboard?.categoryProgress || []
+  const spotlight = dashboard?.spotlightLesson ? localizeLesson(dashboard.spotlightLesson, lang) : null
+  const categories = (dashboard?.categoryProgress || []).map((c) => localizeCategory(c, lang))
   const recentQuizzes = dashboard?.recentQuizAttempts || []
+
+  const cheersList = t('dashboard.cheers')
+  const activeCheer = Array.isArray(cheersList) ? cheersList[cheerIdx % cheersList.length] : ''
 
   const achievements = [
     {
       id: 'first-sign',
       icon: '🌱',
-      title: 'First Sign',
-      desc: 'Complete your first lesson',
+      title: t('badges.firstSign.title'),
+      desc: t('badges.firstSign.desc'),
       unlocked: (dashboard?.completedLessons ?? 0) >= 1
     },
     {
       id: 'streak-3',
       icon: '🔥',
-      title: '3-Day Streak',
-      desc: 'Practice 3 days in a row',
+      title: t('badges.streak3.title'),
+      desc: t('badges.streak3.desc'),
       unlocked: (profile.currentStreak ?? 0) >= 3
     },
     {
       id: 'xp-150',
       icon: '⚡',
-      title: 'Rising Signer',
-      desc: 'Reach 150+ total XP',
+      title: t('badges.xp150.title'),
+      desc: t('badges.xp150.desc'),
       unlocked: (profile.totalXp ?? 0) >= 150
     },
     {
       id: 'quiz-whiz',
       icon: '🏆',
-      title: 'Quiz Challenger',
-      desc: 'Complete a quiz in Quiz Arena',
+      title: t('badges.quizWhiz.title'),
+      desc: t('badges.quizWhiz.desc'),
       unlocked: recentQuizzes.length >= 1
     }
   ]
@@ -73,42 +88,57 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
   const handleQuickPractice = async () => {
     if (!spotlight) return
     try {
-      const res = await logPractice(spotlight.id, 2)
-      notify(`+15 XP earned! Total XP: ${res.totalXp}`, 'success')
+      const res = await logPractice(spotlight.id, 2, 15)
+      playSuccessChime(true)
+      setCelebrate(true)
+      setTimeout(() => setCelebrate(false), 2200)
+      notify(t('toasts.quickXp', { xp: res.totalXp }), 'success')
       onRefresh()
     } catch {
-      notify('Practiced in offline preview! Start backend to persist XP.', 'info')
+      notify(t('toasts.practicedPreview'), 'info')
     }
+  }
+
+  const handleMoodPick = (moodKey) => {
+    const map = {
+      great: t('dashboard.moodReplyGreat'),
+      curious: t('dashboard.moodReplyCurious'),
+      tired: t('dashboard.moodReplyTired')
+    }
+    setMoodReply(map[moodKey])
+    playSuccessChime(true)
+    setCheerIdx((i) => i + 1)
   }
 
   return (
     <main className="dashboard-page">
+      <ConfettiBurst active={celebrate} />
+
       {/* Hero Banner */}
       <section className="dash-hero">
         <div className="dash-hero-left">
           <div className="dash-badges">
             <span className="eyebrow">
-              <Sparkles size={14} /> LEVEL {level} SIGNER
+              <Sparkles size={14} /> {t('dashboard.levelBadge', { level })}
             </span>
             <span className={`conn-pill ${health?.status === 'UP' && !dashboard?.offline ? 'online' : 'offline'}`}>
               <span className="status-dot" />
               {health?.status === 'UP' && !dashboard?.offline
-                ? `Spring Boot Connected · ${health.lessons ?? dashboard?.totalLessons ?? 18} Lessons`
-                : 'Preview Mode (Start Spring Boot to sync)'}
+                ? t('dashboard.connected', { count: health.lessons ?? dashboard?.totalLessons ?? 18 })
+                : t('dashboard.previewMode')}
             </span>
           </div>
 
           <h1>
-            Welcome back, <span>{profile.displayName}</span>!
+            {t('dashboard.welcome', { name: profile.displayName })}
           </h1>
           <p className="dash-sub">
-            Your daily {profile.preferredLanguage || 'ISL'} learning hub. Build fluency with visual sign breakdowns,
-            live webcam mirror practice, and interactive quizzes.
+            {t('dashboard.sub', { lang: profile.preferredLanguage || 'ISL' })}
           </p>
 
           <div className="xp-bar-card">
             <div className="xp-bar-top">
-              <span><Zap size={15} /> Level {level} Progress</span>
+              <span><Zap size={15} /> {t('dashboard.levelProgress', { level })}</span>
               <strong>{xpInLevel} / {xpForNext} XP</strong>
             </div>
             <div className="xp-track">
@@ -118,13 +148,13 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
 
           <div className="hero-actions">
             <Link className="button primary" to="/lessons">
-              Explore Lessons <ArrowRight size={17} />
+              {t('dashboard.exploreLessons')} <ArrowRight size={17} />
             </Link>
             <Link className="button secondary" to="/practice">
-              <Camera size={17} /> Live Camera Mirror
+              <Camera size={17} /> {t('dashboard.liveCamera')}
             </Link>
             <Link className="button ghost" to="/quiz">
-              <GraduationCap size={17} /> Quiz Arena
+              <GraduationCap size={17} /> {t('dashboard.quizArena')}
             </Link>
           </div>
         </div>
@@ -144,13 +174,66 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
             </svg>
             <div className="goal-center">
               <strong>{goalPercent}%</strong>
-              <small>Daily Goal</small>
+              <small>{t('dashboard.dailyGoal')}</small>
             </div>
             <div className="goal-meta">
-              <span><Target size={15} /> {todayMinutes} / {goalMinutes} min today</span>
-              <small>Keep going! A 5-minute lesson completes today’s streak.</small>
+              <span><Target size={15} /> {t('dashboard.minToday', { today: todayMinutes, goal: goalMinutes })}</span>
+              <small>
+                {leftMinutes === 0
+                  ? t('dashboard.goalHintDone')
+                  : t('dashboard.goalHintPending', { left: leftMinutes })}
+              </small>
             </div>
           </div>
+        </div>
+      </section>
+
+      {/* Cheer & Daily Habit Builder Hub */}
+      <section className="habit-hub">
+        <div className="cheer-banner">
+          <div className="cheer-left">
+            <span className="cheer-heart"><Heart size={18} /></span>
+            <div>
+              <span className="eyebrow">{t('dashboard.habitHubEyebrow')}</span>
+              <p className="cheer-text">{activeCheer}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="button secondary sm"
+            onClick={() => {
+              setCheerIdx((i) => i + 1)
+              playSuccessChime(true)
+            }}
+          >
+            <Sparkles size={14} /> ✨
+          </button>
+        </div>
+
+        <div className="habit-cards">
+          <article className="habit-card mission">
+            <h3><Camera size={18} /> {t('dashboard.dailyChallengeTitle')}</h3>
+            <p>{t('dashboard.dailyChallengeDesc')}</p>
+            <Link to="/practice" className="button primary sm">
+              {t('dashboard.launchChallenge')} <ArrowRight size={15} />
+            </Link>
+          </article>
+
+          <article className="habit-card mood">
+            <h3><Sparkles size={18} /> {t('dashboard.moodCheckTitle')}</h3>
+            <div className="mood-buttons">
+              <button type="button" className="mood-btn" onClick={() => handleMoodPick('great')}>
+                ⚡ {t('dashboard.moodGreat')}
+              </button>
+              <button type="button" className="mood-btn" onClick={() => handleMoodPick('curious')}>
+                🌟 {t('dashboard.moodCurious')}
+              </button>
+              <button type="button" className="mood-btn" onClick={() => handleMoodPick('tired')}>
+                💚 {t('dashboard.moodTired')}
+              </button>
+            </div>
+            {moodReply && <p className="mood-reply">{moodReply}</p>}
+          </article>
         </div>
       </section>
 
@@ -159,29 +242,29 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
         <article className="kpi-card">
           <div className="kpi-icon mint"><CheckCircle2 size={22} /></div>
           <div>
-            <small>Lessons Completed</small>
+            <small>{t('dashboard.lessonsCompleted')}</small>
             <h3>{dashboard?.completedLessons ?? 0} <span>/ {dashboard?.totalLessons ?? 18}</span></h3>
           </div>
         </article>
         <article className="kpi-card">
           <div className="kpi-icon amber"><Trophy size={22} /></div>
           <div>
-            <small>Total Experience</small>
+            <small>{t('dashboard.totalXp')}</small>
             <h3>{profile.totalXp} <span>XP</span></h3>
           </div>
         </article>
         <article className="kpi-card">
           <div className="kpi-icon coral"><Flame size={22} /></div>
           <div>
-            <small>Current Streak</small>
-            <h3>{profile.currentStreak} <span>Days</span></h3>
+            <small>{t('dashboard.currentStreak')}</small>
+            <h3>{profile.currentStreak} <span>{t('dashboard.days')}</span></h3>
           </div>
         </article>
         <article className="kpi-card">
           <div className="kpi-icon blue"><Bookmark size={22} /></div>
           <div>
-            <small>Saved Signs</small>
-            <h3>{dashboard?.bookmarkedLessons ?? 0} <span>Bookmarks</span></h3>
+            <small>{t('dashboard.savedSigns')}</small>
+            <h3>{dashboard?.bookmarkedLessons ?? 0} <span>{t('dashboard.bookmarks')}</span></h3>
           </div>
         </article>
       </section>
@@ -191,8 +274,8 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
         {spotlight && (
           <article className="spotlight-card">
             <div className="spotlight-head">
-              <span className="eyebrow"><Sparkles size={14} /> DAILY SIGN SPOTLIGHT</span>
-              <span className="lang-badge">{spotlight.signLanguage} · {spotlight.difficulty}</span>
+              <span className="eyebrow"><Sparkles size={14} /> {t('dashboard.dailySpotlight')}</span>
+              <span className="lang-badge">{spotlight.signLanguage} · {spotlight.difficultyLabel || spotlight.difficulty}</span>
             </div>
             <div className="spotlight-body">
               <div className="spotlight-emoji" aria-hidden="true">{spotlight.emoji || '🤟'}</div>
@@ -200,16 +283,16 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
                 <h2>{spotlight.title}</h2>
                 <p>{spotlight.explanation || spotlight.description}</p>
                 <div className="sign-specs">
-                  {spotlight.handshape && <span><b>Handshape:</b> {spotlight.handshape}</span>}
-                  {spotlight.movement && <span><b>Movement:</b> {spotlight.movement}</span>}
-                  {spotlight.location && <span><b>Location:</b> {spotlight.location}</span>}
+                  {spotlight.handshape && <span><b>{t('detail.handshape')}:</b> {spotlight.handshape}</span>}
+                  {spotlight.movement && <span><b>{t('detail.movement')}:</b> {spotlight.movement}</span>}
+                  {spotlight.location && <span><b>{t('detail.location')}:</b> {spotlight.location}</span>}
                 </div>
                 <div className="spotlight-actions">
                   <Link className="button primary sm" to={`/lessons/${spotlight.id}`}>
-                    Open Full Lesson <ArrowRight size={15} />
+                    {t('dashboard.openLesson')} <ArrowRight size={15} />
                   </Link>
                   <button type="button" className="button secondary sm" onClick={handleQuickPractice}>
-                    Mark Practiced (+15 XP)
+                    {t('dashboard.markPracticed')}
                   </button>
                 </div>
               </div>
@@ -219,21 +302,21 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
 
         <article className="activity-card">
           <div className="activity-head">
-            <h3><GraduationCap size={18} /> Recent Quiz Scores</h3>
-            <Link to="/quiz">Play Quiz →</Link>
+            <h3><GraduationCap size={18} /> {t('dashboard.recentQuizzes')}</h3>
+            <Link to="/quiz">{t('dashboard.playQuiz')} →</Link>
           </div>
           {recentQuizzes.length === 0 ? (
             <div className="empty-mini">
-              <p>No quizzes completed yet. Test your sign recognition in the Quiz Arena!</p>
-              <Link className="button primary sm" to="/quiz">Start First Quiz</Link>
+              <p>{t('dashboard.noQuizzes')}</p>
+              <Link className="button primary sm" to="/quiz">{t('dashboard.startFirstQuiz')}</Link>
             </div>
           ) : (
             <ul className="quiz-history-list">
               {recentQuizzes.slice(0, 4).map((q) => (
                 <li key={q.id}>
                   <div>
-                    <strong>{q.categoryName || 'Mixed Challenge'}</strong>
-                    <small>{q.score} / {q.totalQuestions} correct</small>
+                    <strong>{q.categoryName || t('common.mixedChallenge')}</strong>
+                    <small>{q.score} / {q.totalQuestions}</small>
                   </div>
                   <span className="xp-pill">+{q.xpEarned} XP</span>
                 </li>
@@ -247,10 +330,10 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
       <section className="achievements-section">
         <div className="section-top">
           <div>
-            <span className="eyebrow"><Trophy size={14} /> MILESTONES</span>
-            <h2>Achievements & Badges</h2>
+            <span className="eyebrow"><Trophy size={14} /> {t('dashboard.milestones')}</span>
+            <h2>{t('dashboard.achievements')}</h2>
           </div>
-          <Link to="/translator" className="view-all-link">Try Sign Translator <ArrowRight size={15} /></Link>
+          <Link to="/translator" className="view-all-link">{t('dashboard.tryTranslator')} <ArrowRight size={15} /></Link>
         </div>
         <div className="achievements-grid">
           {achievements.map((a) => (
@@ -260,7 +343,7 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
                 <strong>{a.title}</strong>
                 <small>{a.desc}</small>
               </div>
-              <span className="badge-status">{a.unlocked ? 'Unlocked' : 'Locked'}</span>
+              <span className="badge-status">{a.unlocked ? t('dashboard.unlocked') : t('dashboard.locked')}</span>
             </div>
           ))}
         </div>
@@ -270,10 +353,10 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
       <section className="categories-section">
         <div className="section-top">
           <div>
-            <span className="eyebrow"><BookOpen size={14} /> STRUCTURED CURRICULUM</span>
-            <h2>Learning Paths & Category Mastery</h2>
+            <span className="eyebrow"><BookOpen size={14} /> {t('dashboard.curriculum')}</span>
+            <h2>{t('dashboard.learningPaths')}</h2>
           </div>
-          <Link to="/lessons" className="view-all-link">View all lessons <ArrowRight size={15} /></Link>
+          <Link to="/lessons" className="view-all-link">{t('dashboard.viewAllLessons')} <ArrowRight size={15} /></Link>
         </div>
 
         <div className="category-grid">
@@ -287,7 +370,7 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
                 <span className="cat-icon" style={{ backgroundColor: `${cat.color}18`, color: cat.color }}>
                   {cat.icon || '🤟'}
                 </span>
-                <span className="cat-count">{cat.completedLessons}/{cat.totalLessons} done</span>
+                <span className="cat-count">{t('dashboard.doneCount', { done: cat.completedLessons, total: cat.totalLessons })}</span>
               </div>
               <h3>{cat.name}</h3>
               <p>{cat.description}</p>
@@ -298,8 +381,8 @@ export default function Dashboard({ dashboard, health, onRefresh, notify }) {
                 />
               </div>
               <div className="cat-foot">
-                <small>{cat.percent}% mastered</small>
-                <span>Explore <ArrowRight size={13} /></span>
+                <small>{t('dashboard.mastered', { pct: cat.percent })}</small>
+                <span>{t('dashboard.explore')} <ArrowRight size={13} /></span>
               </div>
             </Link>
           ))}

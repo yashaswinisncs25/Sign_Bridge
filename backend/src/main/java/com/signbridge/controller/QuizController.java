@@ -3,9 +3,9 @@ package com.signbridge.controller;
 import com.signbridge.entity.LearnerProfile;
 import com.signbridge.entity.QuizAttempt;
 import com.signbridge.entity.QuizQuestion;
-import com.signbridge.repository.LearnerProfileRepository;
 import com.signbridge.repository.QuizAttemptRepository;
 import com.signbridge.repository.QuizQuestionRepository;
+import com.signbridge.service.ProfileActivityService;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.*;
@@ -15,14 +15,14 @@ import java.util.*;
 public class QuizController {
     private final QuizQuestionRepository questionRepository;
     private final QuizAttemptRepository attemptRepository;
-    private final LearnerProfileRepository profileRepository;
+    private final ProfileActivityService activityService;
 
     public QuizController(QuizQuestionRepository questionRepository,
                           QuizAttemptRepository attemptRepository,
-                          LearnerProfileRepository profileRepository) {
+                          ProfileActivityService activityService) {
         this.questionRepository = questionRepository;
         this.attemptRepository = attemptRepository;
-        this.profileRepository = profileRepository;
+        this.activityService = activityService;
     }
 
     @GetMapping
@@ -43,11 +43,12 @@ public class QuizController {
     @PostMapping("/submit")
     public Map<String, Object> submit(@RequestBody Map<String, Object> body) {
         String learnerId = String.valueOf(body.getOrDefault("learnerId", "default"));
-        int score = Integer.parseInt(String.valueOf(body.getOrDefault("score", 0)));
-        int totalQuestions = Integer.parseInt(String.valueOf(body.getOrDefault("totalQuestions", 1)));
+        int score = Math.max(0, Integer.parseInt(String.valueOf(body.getOrDefault("score", 0))));
+        int totalQuestions = Math.max(1, Integer.parseInt(String.valueOf(body.getOrDefault("totalQuestions", 1))));
+        score = Math.min(score, totalQuestions);
         String categoryName = String.valueOf(body.getOrDefault("categoryName", "Mixed Challenge"));
 
-        int xpEarned = score * 20 + (score == totalQuestions && totalQuestions > 0 ? 30 : 0);
+        int xpEarned = score * 20 + (score == totalQuestions ? 30 : 0);
 
         QuizAttempt attempt = new QuizAttempt();
         attempt.setLearnerId(learnerId);
@@ -57,21 +58,15 @@ public class QuizController {
         attempt.setCategoryName(categoryName);
         attemptRepository.save(attempt);
 
-        LearnerProfile profile = profileRepository.findByLearnerId(learnerId).orElseGet(() -> {
-            LearnerProfile p = new LearnerProfile();
-            p.setLearnerId(learnerId);
-            return p;
-        });
-        profile.setTotalXp(profile.getTotalXp() + xpEarned);
-        profile.setTodayMinutes(profile.getTodayMinutes() + 3);
-        profileRepository.save(profile);
+        LearnerProfile profile = activityService.recordActivity(learnerId, 3, xpEarned);
 
         return Map.of(
                 "score", score,
                 "totalQuestions", totalQuestions,
                 "xpEarned", xpEarned,
                 "totalXp", profile.getTotalXp(),
-                "accuracy", totalQuestions > 0 ? Math.round((score * 100.0) / totalQuestions) : 0
+                "currentStreak", profile.getCurrentStreak(),
+                "accuracy", Math.round((score * 100.0) / totalQuestions)
         );
     }
 }

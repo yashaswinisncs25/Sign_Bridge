@@ -2,6 +2,9 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Languages, Pause, Play, RotateCcw, Sparkles } from 'lucide-react'
 import { getLessons } from '../services/api'
+import { useLanguage } from '../context/LanguageContext'
+import { localizeLesson } from '../i18n/contentTranslations'
+import SignVideoTutorial from '../components/SignVideoTutorial'
 
 const PRESET_PHRASES = [
   'Hello Friend Thank You',
@@ -11,6 +14,7 @@ const PRESET_PHRASES = [
 ]
 
 export default function SignTranslator() {
+  const { t, lang } = useLanguage()
   const [lessons, setLessons] = useState([])
   const [phrase, setPhrase] = useState('Hello Friend Thank You')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -28,11 +32,11 @@ export default function SignTranslator() {
       const clean = word.toLowerCase().replace(/[^a-z0-9]/g, '')
       const match = lessons.find(
         (l) =>
-          l.signName?.toLowerCase().includes(clean) ||
-          l.title?.toLowerCase().includes(clean)
+          (clean && l.signName?.toLowerCase().includes(clean)) ||
+          (clean && l.title?.toLowerCase().includes(clean))
       )
       return match
-        ? { type: 'sign', word, lesson: match }
+        ? { type: 'sign', word, lesson: localizeLesson(match, lang) }
         : { type: 'fingerspell', word, letters: clean.toUpperCase().split('') }
     })
 
@@ -49,9 +53,9 @@ export default function SignTranslator() {
   return (
     <main className="page">
       <div className="page-heading">
-        <span className="eyebrow"><Sparkles size={14} /> PHRASE TO SIGN</span>
-        <h1>Sign Sequence Translator</h1>
-        <p>Type any English phrase to see its visual sign sequence—known words show full sign cards, and names fingerspell automatically.</p>
+        <span className="eyebrow"><Sparkles size={14} /> {t('translator.eyebrow')}</span>
+        <h1>{t('translator.title')}</h1>
+        <p>{t('translator.sub')}</p>
       </div>
 
       <section className="translator-box">
@@ -66,13 +70,13 @@ export default function SignTranslator() {
                 setActiveIndex(0)
                 setPlaying(false)
               }}
-              placeholder="Type a sentence (e.g. Hello Friend Thank You)..."
-              aria-label="English phrase to translate"
+              placeholder={t('translator.placeholder')}
+              aria-label={t('translator.title')}
             />
           </div>
           <div className="translator-controls">
             <button type="button" className="button primary sm" onClick={() => setPlaying(!playing)}>
-              {playing ? <><Pause size={15} /> Pause</> : <><Play size={15} /> Play Sequence</>}
+              {playing ? <><Pause size={15} /> {t('translator.pause')}</> : <><Play size={15} /> {t('translator.play')}</>}
             </button>
             <button
               type="button"
@@ -82,13 +86,13 @@ export default function SignTranslator() {
                 setActiveIndex(0)
               }}
             >
-              <RotateCcw size={15} /> Reset
+              <RotateCcw size={15} /> {t('translator.reset')}
             </button>
           </div>
         </div>
 
         <div className="preset-chips">
-          <span>Try:</span>
+          <span>{t('translator.tryLabel')}</span>
           {PRESET_PHRASES.map((p) => (
             <button
               key={p}
@@ -106,7 +110,7 @@ export default function SignTranslator() {
         </div>
 
         {tokens.length === 0 ? (
-          <div className="empty">Type a word above to generate a sign sequence.</div>
+          <div className="empty">{t('translator.placeholder')}</div>
         ) : (
           <>
             <div className="sequence-strip">
@@ -124,7 +128,7 @@ export default function SignTranslator() {
                     {tok.type === 'sign' ? tok.lesson.emoji || '🤟' : '🔤'}
                   </span>
                   <strong>{tok.word}</strong>
-                  <small>{tok.type === 'sign' ? `${tok.lesson.signLanguage} Sign` : 'Fingerspell'}</small>
+                  <small>{tok.type === 'sign' ? t('common.signTag', { lang: tok.lesson.signLanguage }) : t('translator.fingerspellWord')}</small>
                 </button>
               ))}
             </div>
@@ -132,29 +136,33 @@ export default function SignTranslator() {
             {activeToken && (
               <div className="translator-spotlight">
                 <div className="translator-stage">
-                  <span>{activeToken.type === 'sign' ? activeToken.lesson.emoji || '🤟' : '🔤'}</span>
+                  {activeToken.type === 'sign' ? (
+                    <SignVideoTutorial lesson={activeToken.lesson} compact />
+                  ) : (
+                    <span>🔤</span>
+                  )}
                 </div>
                 <div className="translator-info">
                   <span className="eyebrow">
                     {activeToken.type === 'sign'
                       ? `${activeToken.lesson.signLanguage} · ${activeToken.lesson.signName || activeToken.lesson.title}`
-                      : 'FINGERSPELL WORD'}
+                      : t('translator.fingerspellWord')}
                   </span>
                   <h2>{activeToken.word}</h2>
                   {activeToken.type === 'sign' ? (
                     <>
                       <p>{activeToken.lesson.explanation}</p>
                       <div className="sign-specs">
-                        {activeToken.lesson.handshape && <span><b>Handshape:</b> {activeToken.lesson.handshape}</span>}
-                        {activeToken.lesson.movement && <span><b>Movement:</b> {activeToken.lesson.movement}</span>}
+                        {activeToken.lesson.handshape && <span><b>{t('detail.handshape')}:</b> {activeToken.lesson.handshape}</span>}
+                        {activeToken.lesson.movement && <span><b>{t('detail.movement')}:</b> {activeToken.lesson.movement}</span>}
                       </div>
                       <Link className="button primary sm" to={`/lessons/${activeToken.lesson.id}`}>
-                        Open Full Lesson <ArrowRight size={14} />
+                        {t('translator.openLesson')} <ArrowRight size={14} />
                       </Link>
                     </>
                   ) : (
                     <>
-                      <p>No single-sign lesson matched “{activeToken.word}”. Fingerspell it letter by letter:</p>
+                      <p>{t('translator.noMatch', { word: activeToken.word })}</p>
                       <div className="speller-letters">
                         {activeToken.letters.map((ch, i) => (
                           <span key={`${ch}-${i}`} className="letter-chip active">{ch}</span>

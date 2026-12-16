@@ -1,59 +1,189 @@
 import axios from 'axios'
 import { FALLBACK_CATEGORIES, FALLBACK_LESSONS, FALLBACK_QUIZ } from '../data/fallbackData'
 
-const STORAGE_KEY = 'sb_preview_state_v1'
+const STORAGE_KEY_PREFIX = 'sb_preview_state_v2_'
+const AUTH_TOKEN_KEY = 'sb_auth_token'
+const AUTH_USER_KEY = 'sb_auth_user'
+const LOCAL_USERS_KEY = 'sb_local_users_v1'
+
+const defaultApiUrl =
+  typeof window !== 'undefined' && window.location.port === '5173'
+    ? 'http://localhost:8080/api'
+    : '/api'
 
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_URL || 'http://localhost:8080/api',
+  baseURL: import.meta.env.VITE_API_URL || defaultApiUrl,
   headers: { 'Content-Type': 'application/json' },
-  timeout: 3500
+  timeout: 4500
 })
 
-function getInitialPreviewState() {
+api.interceptors.request.use((config) => {
+  const token = localStorage.getItem(AUTH_TOKEN_KEY)
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(AUTH_USER_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+export function getActiveLearnerId() {
+  const user = getStoredUser()
+  return user?.learnerId || 'default'
+}
+
+export function setAuthSession(token, user) {
+  if (token) localStorage.setItem(AUTH_TOKEN_KEY, token)
+  if (user) localStorage.setItem(AUTH_USER_KEY, JSON.stringify(user))
+}
+
+export function clearAuthSession() {
+  localStorage.removeItem(AUTH_TOKEN_KEY)
+  localStorage.removeItem(AUTH_USER_KEY)
+}
+
+function getStorageKey(learnerId) {
+  return `${STORAGE_KEY_PREFIX}${learnerId || 'default'}`
+}
+
+function getInitialPreviewState(user = null) {
   return {
     profile: {
-      learnerId: 'default',
-      displayName: 'Alex',
-      preferredLanguage: 'ISL',
-      totalXp: 120,
-      currentStreak: 3,
+      learnerId: user?.learnerId || 'default',
+      displayName: user?.displayName || 'Alex',
+      preferredLanguage: user?.preferredLanguage || 'ISL',
+      uiLanguage: user?.uiLanguage || localStorage.getItem('sb-ui-lang') || 'en',
+      totalXp: user ? 50 : 120,
+      currentStreak: user ? 1 : 3,
       dailyGoalMinutes: 15,
-      todayMinutes: 5
+      todayMinutes: user ? 0 : 5
     },
     lessons: FALLBACK_LESSONS,
-    progressList: [
-      { lessonId: 1, completed: true, bookmarked: true, practiceCount: 1, masteryScore: 100 }
-    ],
+    progressList: user
+      ? []
+      : [{ lessonId: 1, completed: true, bookmarked: true, practiceCount: 1, masteryScore: 100 }],
     recentQuizAttempts: []
   }
 }
 
-function loadPreviewState() {
+function loadPreviewState(learnerId = getActiveLearnerId()) {
+  const key = getStorageKey(learnerId)
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStorage.getItem(key)
     if (!raw) {
-      const init = getInitialPreviewState()
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(init))
+      const init = getInitialPreviewState(getStoredUser())
+      localStorage.setItem(key, JSON.stringify(init))
       return init
     }
     return JSON.parse(raw)
   } catch {
-    return getInitialPreviewState()
+    return getInitialPreviewState(getStoredUser())
   }
 }
 
-function savePreviewState(state) {
+function savePreviewState(state, learnerId = getActiveLearnerId()) {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
+    localStorage.setItem(getStorageKey(learnerId), JSON.stringify(state))
   } catch {
     // ignore storage quota errors
   }
 }
 
 export function resetPreviewState() {
-  const init = getInitialPreviewState()
-  savePreviewState(init)
+  const learnerId = getActiveLearnerId()
+  const init = getInitialPreviewState(getStoredUser())
+  savePreviewState(init, learnerId)
   return init
+}
+
+export const registerUser = async (payload) => {
+  try {
+    const { data } = await api.post('/auth/register', payload)
+    setAuthSession(data.token, data.user)
+    return { ...data, offline: false }
+  } catch (err) {
+    if (err.response) {
+      throw new Error(err.response.data?.message || 'Registration failed.')
+    }
+    // Offline fallback account creation
+    const users = JSON.parse(localStorage.getItem(LOCAL_USERS_KEY) || '[]')
+    const email = String(payload.email || '').trim().toLowerCase()
+    if (users.some((u) => u.email === email)) {
+      throw new Error('An account with this email already exists.')
+    }
+    const user = {
+      id: Date.now(),
+      learnerId: `local-${Date.now()}`,
+      email,
+      displayName: payload.displayName.trim(),
+      preferredLanguage: payload.preferredLanguage || 'ISL',
+      uiLanguage: payload.uiLanguage || 'en'
+    }
+    users.push({ ...user, password: payload.password })
+    localStorage.setItem(LOCAL_USERS_KEY, JSON.stringify(users))
+    const token = `local-token-${Date.now()}`
+    setAuthSession(token, user)
+    savePreviewState(getInitialPreviewState(user), user.learnerId)
+    return { token, user, offline: true }
+  }
+}
+
+export const loginUser = async (payload) => {
+  try {
+    const { data } = await api.post('/auth/login', payload)
+    setAuthSession(data.token, data.user)
+    return { ...data, offline: false }
+  } catch (err) {
+    if (err.response) {
+      throw new Error(err.response.data?.message || 'Invalid email or password.')
+    }
+    const users = JSON.parse(localStorage.getItem(LOCAL_USERS_KEY) || '[]')
+    const email = String(payload.email || '').trim().toLowerCase()
+    const match = users.find((u) => u.email === email && u.password === payload.password)
+    if (!match) {
+      throw new Error('Backend offline and no local preview account matched.')
+    }
+    const { password: _p, ...user } = match
+    const token = `local-token-${Date.now()}`
+    setAuthSession(token, user)
+    return { token, user, offline: true }
+  }
+}
+
+export const fetchCurrentUser = async () => {
+  const token = localStorage.getItem(AUTH_TOKEN_KEY)
+  if (!token) return null
+  try {
+    const { data } = await api.get('/auth/me')
+    if (data?.user) {
+      localStorage.setItem(AUTH_USER_KEY, JSON.stringify(data.user))
+      return data.user
+    }
+    return null
+  } catch (err) {
+    if (err.response?.status === 401) {
+      clearAuthSession()
+      return null
+    }
+    return getStoredUser()
+  }
+}
+
+export const logoutUser = async () => {
+  try {
+    await api.post('/auth/logout')
+  } catch {
+    // ignore offline errors on logout
+  } finally {
+    clearAuthSession()
+  }
 }
 
 export const getHealth = async () => (await api.get('/health')).data
@@ -124,11 +254,11 @@ export const deleteLesson = async (id) => {
   }
 }
 
-export const getDashboard = async (learnerId = 'default') => {
+export const getDashboard = async (learnerId = getActiveLearnerId()) => {
   try {
     return { ...(await api.get('/dashboard', { params: { learnerId } })).data, offline: false }
   } catch {
-    const state = loadPreviewState()
+    const state = loadPreviewState(learnerId)
     const lessons = state.lessons
     const progressMap = {}
     state.progressList.forEach((p) => { progressMap[p.lessonId] = p })
@@ -166,11 +296,11 @@ export const getDashboard = async (learnerId = 'default') => {
   }
 }
 
-export const completeLesson = async (lessonId, learnerId = 'default') => {
+export const completeLesson = async (lessonId, learnerId = getActiveLearnerId()) => {
   try {
     return (await api.post('/progress/complete', { lessonId, learnerId })).data
   } catch {
-    const state = loadPreviewState()
+    const state = loadPreviewState(learnerId)
     const lesson = state.lessons.find((l) => String(l.id) === String(lessonId))
     let prog = state.progressList.find((p) => String(p.lessonId) === String(lessonId))
     const newlyCompleted = !prog?.completed
@@ -185,7 +315,7 @@ export const completeLesson = async (lessonId, learnerId = 'default') => {
     const xpEarned = newlyCompleted ? (lesson?.xpReward || 25) : 10
     state.profile.totalXp = (state.profile.totalXp || 0) + xpEarned
     state.profile.todayMinutes = (state.profile.todayMinutes || 0) + (lesson?.estimatedMinutes || 5)
-    savePreviewState(state)
+    savePreviewState(state, learnerId)
     return {
       completed: true,
       newlyCompleted,
@@ -197,11 +327,11 @@ export const completeLesson = async (lessonId, learnerId = 'default') => {
   }
 }
 
-export const toggleBookmark = async (lessonId, learnerId = 'default') => {
+export const toggleBookmark = async (lessonId, learnerId = getActiveLearnerId()) => {
   try {
     return (await api.post('/progress/bookmark', { lessonId, learnerId })).data
   } catch {
-    const state = loadPreviewState()
+    const state = loadPreviewState(learnerId)
     let prog = state.progressList.find((p) => String(p.lessonId) === String(lessonId))
     if (!prog) {
       prog = { lessonId: Number(lessonId), completed: false, bookmarked: true, practiceCount: 0, masteryScore: 0 }
@@ -209,16 +339,16 @@ export const toggleBookmark = async (lessonId, learnerId = 'default') => {
     } else {
       prog.bookmarked = !prog.bookmarked
     }
-    savePreviewState(state)
+    savePreviewState(state, learnerId)
     return { lessonId: Number(lessonId), bookmarked: prog.bookmarked }
   }
 }
 
-export const logPractice = async (lessonId, minutes = 2, learnerId = 'default') => {
+export const logPractice = async (lessonId, minutes = 2, xp = 15, learnerId = getActiveLearnerId()) => {
   try {
-    return (await api.post('/progress/practice', { lessonId, minutes, learnerId })).data
+    return (await api.post('/progress/practice', { lessonId, minutes, xp, learnerId })).data
   } catch {
-    const state = loadPreviewState()
+    const state = loadPreviewState(learnerId)
     let prog = state.progressList.find((p) => String(p.lessonId) === String(lessonId))
     if (!prog) {
       prog = { lessonId: Number(lessonId), completed: false, bookmarked: false, practiceCount: 1, masteryScore: 25 }
@@ -227,12 +357,11 @@ export const logPractice = async (lessonId, minutes = 2, learnerId = 'default') 
       prog.practiceCount = (prog.practiceCount || 0) + 1
       prog.masteryScore = Math.min(100, (prog.masteryScore || 0) + 25)
     }
-    const xpEarned = 15
-    state.profile.totalXp = (state.profile.totalXp || 0) + xpEarned
+    state.profile.totalXp = (state.profile.totalXp || 0) + xp
     state.profile.todayMinutes = (state.profile.todayMinutes || 0) + minutes
-    savePreviewState(state)
+    savePreviewState(state, learnerId)
     return {
-      xpEarned,
+      xpEarned: xp,
       totalXp: state.profile.totalXp,
       practiceCount: prog.practiceCount,
       masteryScore: prog.masteryScore,
@@ -242,12 +371,13 @@ export const logPractice = async (lessonId, minutes = 2, learnerId = 'default') 
 }
 
 export const updateProfile = async (payload) => {
+  const learnerId = getActiveLearnerId()
   try {
-    return (await api.post('/progress/profile', { learnerId: 'default', ...payload })).data
+    return (await api.post('/progress/profile', { learnerId, ...payload })).data
   } catch {
-    const state = loadPreviewState()
+    const state = loadPreviewState(learnerId)
     state.profile = { ...state.profile, ...payload }
-    savePreviewState(state)
+    savePreviewState(state, learnerId)
     return state.profile
   }
 }
@@ -264,10 +394,11 @@ export const getQuiz = async (params = {}) => {
 }
 
 export const submitQuiz = async (payload) => {
+  const learnerId = getActiveLearnerId()
   try {
-    return (await api.post('/quiz/submit', { learnerId: 'default', ...payload })).data
+    return (await api.post('/quiz/submit', { learnerId, ...payload })).data
   } catch {
-    const state = loadPreviewState()
+    const state = loadPreviewState(learnerId)
     const score = Number(payload.score) || 0
     const totalQuestions = Number(payload.totalQuestions) || 1
     const xpEarned = score * 20 + (score === totalQuestions && totalQuestions > 0 ? 30 : 0)
@@ -281,7 +412,7 @@ export const submitQuiz = async (payload) => {
     state.recentQuizAttempts = [attempt, ...(state.recentQuizAttempts || [])].slice(0, 10)
     state.profile.totalXp = (state.profile.totalXp || 0) + xpEarned
     state.profile.todayMinutes = (state.profile.todayMinutes || 0) + 3
-    savePreviewState(state)
+    savePreviewState(state, learnerId)
     return {
       score,
       totalQuestions,

@@ -3,36 +3,39 @@ package com.signbridge.controller;
 import com.signbridge.entity.LearnerProfile;
 import com.signbridge.entity.Lesson;
 import com.signbridge.entity.UserProgress;
+import com.signbridge.exception.ResourceNotFoundException;
 import com.signbridge.repository.LearnerProfileRepository;
 import com.signbridge.repository.LessonRepository;
+import com.signbridge.repository.UserAccountRepository;
 import com.signbridge.repository.UserProgressRepository;
+import com.signbridge.service.ProfileActivityService;
 import org.springframework.web.bind.annotation.*;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.Set;
 
 @RestController
 @RequestMapping("/api/progress")
 public class ProgressController {
+    private static final Set<String> VALID_UI_LANGS = Set.of("en", "hi", "kn", "ta", "te");
+
     private final UserProgressRepository progressRepository;
     private final LearnerProfileRepository profileRepository;
     private final LessonRepository lessonRepository;
+    private final UserAccountRepository userAccountRepository;
+    private final ProfileActivityService activityService;
 
     public ProgressController(UserProgressRepository progressRepository,
                               LearnerProfileRepository profileRepository,
-                              LessonRepository lessonRepository) {
+                              LessonRepository lessonRepository,
+                              UserAccountRepository userAccountRepository,
+                              ProfileActivityService activityService) {
         this.progressRepository = progressRepository;
         this.profileRepository = profileRepository;
         this.lessonRepository = lessonRepository;
-    }
-
-    private LearnerProfile getOrCreateProfile(String learnerId) {
-        return profileRepository.findByLearnerId(learnerId).orElseGet(() -> {
-            LearnerProfile p = new LearnerProfile();
-            p.setLearnerId(learnerId);
-            return profileRepository.save(p);
-        });
+        this.userAccountRepository = userAccountRepository;
+        this.activityService = activityService;
     }
 
     private UserProgress getOrCreateProgress(String learnerId, Long lessonId) {
@@ -44,32 +47,20 @@ public class ProgressController {
         });
     }
 
-    private void updateStreakAndActivity(LearnerProfile profile, int addMinutes, int addXp) {
-        LocalDate today = LocalDate.now();
-        if (profile.getLastActiveDate() == null) {
-            profile.setCurrentStreak(1);
-            profile.setTodayMinutes(addMinutes);
-        } else if (profile.getLastActiveDate().isBefore(today)) {
-            if (profile.getLastActiveDate().plusDays(1).equals(today)) {
-                profile.setCurrentStreak(profile.getCurrentStreak() + 1);
-            } else {
-                profile.setCurrentStreak(1);
-            }
-            profile.setTodayMinutes(addMinutes);
-        } else {
-            profile.setTodayMinutes(profile.getTodayMinutes() + addMinutes);
+    private Long parseLessonId(Map<String, Object> body) {
+        Object raw = body.get("lessonId");
+        if (raw == null) {
+            throw new IllegalArgumentException("lessonId is required.");
         }
-        profile.setLastActiveDate(today);
-        profile.setTotalXp(profile.getTotalXp() + addXp);
-        profileRepository.save(profile);
+        return Long.valueOf(String.valueOf(raw));
     }
 
     @PostMapping("/complete")
     public Map<String, Object> complete(@RequestBody Map<String, Object> body) {
         String learnerId = String.valueOf(body.getOrDefault("learnerId", "default"));
-        Long lessonId = Long.valueOf(String.valueOf(body.get("lessonId")));
+        Long lessonId = parseLessonId(body);
         Lesson lesson = lessonRepository.findById(lessonId)
-                .orElseThrow(() -> new IllegalArgumentException("Lesson not found: " + lessonId));
+                .orElseThrow(() -> new ResourceNotFoundException("Lesson not found: " + lessonId));
 
         UserProgress progress = getOrCreateProgress(learnerId, lessonId);
         boolean newlyCompleted = !progress.isCompleted();
@@ -79,10 +70,9 @@ public class ProgressController {
         progress.setLastPracticedAt(LocalDateTime.now());
         progressRepository.save(progress);
 
-        LearnerProfile profile = getOrCreateProfile(learnerId);
         int xpEarned = newlyCompleted ? (lesson.getXpReward() != null ? lesson.getXpReward() : 25) : 10;
         int minutes = lesson.getEstimatedMinutes() != null ? lesson.getEstimatedMinutes() : 5;
-        updateStreakAndActivity(profile, minutes, xpEarned);
+        LearnerProfile profile = activityService.recordActivity(learnerId, minutes, xpEarned);
 
         return Map.of(
                 "completed", true,
@@ -97,7 +87,10 @@ public class ProgressController {
     @PostMapping("/bookmark")
     public Map<String, Object> toggleBookmark(@RequestBody Map<String, Object> body) {
         String learnerId = String.valueOf(body.getOrDefault("learnerId", "default"));
-        Long lessonId = Long.valueOf(String.valueOf(body.get("lessonId")));
+        Long lessonId = parseLessonId(body);
+        if (!lessonRepository.existsById(lessonId)) {
+            throw new ResourceNotFoundException("Lesson not found: " + lessonId);
+        }
         UserProgress progress = getOrCreateProgress(learnerId, lessonId);
         progress.setBookmarked(!progress.isBookmarked());
         progressRepository.save(progress);
@@ -107,8 +100,12 @@ public class ProgressController {
     @PostMapping("/practice")
     public Map<String, Object> logPractice(@RequestBody Map<String, Object> body) {
         String learnerId = String.valueOf(body.getOrDefault("learnerId", "default"));
-        Long lessonId = Long.valueOf(String.valueOf(body.get("lessonId")));
-        int minutes = Integer.parseInt(String.valueOf(body.getOrDefault("minutes", 2)));
+        Long lessonId = parseLessonId(body);
+        if (!lessonRepository.existsById(lessonId)) {
+            throw new ResourceNotFoundException("Lesson not found: " + lessonId);
+        }
+        int minutes = Math.max(1, Integer.parseInt(String.valueOf(body.getOrDefault("minutes", 2))));
+        int bonusXp = body.containsKey("xp") ? Math.max(5, Integer.parseInt(String.valueOf(body.get("xp")))) : 15;
 
         UserProgress progress = getOrCreateProgress(learnerId, lessonId);
         progress.setPracticeCount(progress.getPracticeCount() + 1);
@@ -116,12 +113,10 @@ public class ProgressController {
         progress.setLastPracticedAt(LocalDateTime.now());
         progressRepository.save(progress);
 
-        LearnerProfile profile = getOrCreateProfile(learnerId);
-        int xpEarned = 15;
-        updateStreakAndActivity(profile, minutes, xpEarned);
+        LearnerProfile profile = activityService.recordActivity(learnerId, minutes, bonusXp);
 
         return Map.of(
-                "xpEarned", xpEarned,
+                "xpEarned", bonusXp,
                 "totalXp", profile.getTotalXp(),
                 "practiceCount", progress.getPracticeCount(),
                 "masteryScore", progress.getMasteryScore(),
@@ -132,12 +127,31 @@ public class ProgressController {
     @PostMapping("/profile")
     public LearnerProfile updateProfile(@RequestBody Map<String, Object> body) {
         String learnerId = String.valueOf(body.getOrDefault("learnerId", "default"));
-        LearnerProfile profile = getOrCreateProfile(learnerId);
-        if (body.containsKey("displayName")) profile.setDisplayName(String.valueOf(body.get("displayName")));
-        if (body.containsKey("preferredLanguage")) profile.setPreferredLanguage(String.valueOf(body.get("preferredLanguage")));
-        if (body.containsKey("dailyGoalMinutes")) {
-            profile.setDailyGoalMinutes(Integer.parseInt(String.valueOf(body.get("dailyGoalMinutes"))));
+        LearnerProfile profile = activityService.getOrCreateProfile(learnerId);
+        if (body.containsKey("displayName")) {
+            String name = String.valueOf(body.get("displayName")).trim();
+            if (!name.isEmpty()) profile.setDisplayName(name);
         }
-        return profileRepository.save(profile);
+        if (body.containsKey("preferredLanguage")) {
+            profile.setPreferredLanguage(String.valueOf(body.get("preferredLanguage")));
+        }
+        if (body.containsKey("uiLanguage")) {
+            String uiLang = String.valueOf(body.get("uiLanguage")).toLowerCase();
+            if (VALID_UI_LANGS.contains(uiLang)) profile.setUiLanguage(uiLang);
+        }
+        if (body.containsKey("dailyGoalMinutes")) {
+            int mins = Integer.parseInt(String.valueOf(body.get("dailyGoalMinutes")));
+            profile.setDailyGoalMinutes(Math.max(5, Math.min(180, mins)));
+        }
+        LearnerProfile saved = profileRepository.save(profile);
+
+        userAccountRepository.findByLearnerId(learnerId).ifPresent(user -> {
+            user.setDisplayName(saved.getDisplayName());
+            user.setPreferredLanguage(saved.getPreferredLanguage());
+            user.setUiLanguage(saved.getUiLanguage());
+            userAccountRepository.save(user);
+        });
+
+        return saved;
     }
 }

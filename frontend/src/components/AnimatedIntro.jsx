@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { ArrowRight, Camera, GraduationCap, Sparkles, Video } from 'lucide-react'
+import { useLanguage } from '../context/LanguageContext'
 
 export default function AnimatedIntro({ onComplete }) {
+  const { t } = useLanguage()
   const [exiting, setExiting] = useState(false)
   const [progress, setProgress] = useState(0)
   const exitingRef = useRef(false)
@@ -17,7 +19,7 @@ export default function AnimatedIntro({ onComplete }) {
 
   useEffect(() => {
     const start = performance.now()
-    const duration = 2700
+    const duration = 2600
     let rafId
 
     const tick = (now) => {
@@ -43,7 +45,7 @@ export default function AnimatedIntro({ onComplete }) {
       <div className="intro-aurora orb-3" />
 
       <button className="intro-skip" onClick={triggerExit} type="button">
-        Skip intro <ArrowRight size={14} />
+        {t('intro.skip')} <ArrowRight size={14} />
       </button>
 
       <div className="intro-stage">
@@ -57,21 +59,19 @@ export default function AnimatedIntro({ onComplete }) {
 
         <div className="intro-eyebrow">
           <Sparkles size={14} />
-          <span>BREAKING COMMUNICATION BARRIERS</span>
+          <span>{t('intro.eyebrow')}</span>
         </div>
 
         <h1 className="intro-title">
           Sign<span>Bridge</span>
         </h1>
 
-        <p className="intro-subtitle">
-          Learn to sign. Connect beyond words.
-        </p>
+        <p className="intro-subtitle">{t('intro.subtitle')}</p>
 
         <div className="intro-pills">
-          <div className="intro-pill pill-1"><Video size={15} /> Visual Lessons</div>
-          <div className="intro-pill pill-2"><Camera size={15} /> Live Mirror Studio</div>
-          <div className="intro-pill pill-3"><GraduationCap size={15} /> Interactive Quizzes</div>
+          <div className="intro-pill pill-1"><Video size={15} /> {t('intro.pill1')}</div>
+          <div className="intro-pill pill-2"><Camera size={15} /> {t('intro.pill2')}</div>
+          <div className="intro-pill pill-3"><GraduationCap size={15} /> {t('intro.pill3')}</div>
         </div>
 
         <div className="intro-progress-wrap">
@@ -79,12 +79,12 @@ export default function AnimatedIntro({ onComplete }) {
             <div className="intro-progress-fill" style={{ width: `${progress}%` }} />
           </div>
           <span className="intro-progress-label">
-            {progress < 45 ? 'Preparing your learning space…' : progress < 85 ? 'Loading ISL & ASL lessons…' : 'Entering Dashboard…'}
+            {progress < 45 ? t('intro.loading1') : progress < 85 ? t('intro.loading2') : t('intro.loading3')}
           </span>
         </div>
 
         <button className="intro-enter-btn" onClick={triggerExit} type="button">
-          Enter Dashboard <ArrowRight size={17} />
+          {t('intro.enter')} <ArrowRight size={17} />
         </button>
       </div>
     </div>

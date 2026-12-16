@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, Route, Routes } from 'react-router-dom'
+import { Link, Route, Routes, useNavigate } from 'react-router-dom'
 import AnimatedIntro from './components/AnimatedIntro'
+import AiVoiceAssistant from './components/AiVoiceAssistant'
 import Header from './components/Header'
 import ProfileModal from './components/ProfileModal'
 import Dashboard from './pages/Dashboard'
@@ -10,12 +11,18 @@ import PracticeStudio from './pages/PracticeStudio'
 import SignTranslator from './pages/SignTranslator'
 import QuizArena from './pages/QuizArena'
 import LessonStudio from './pages/LessonStudio'
-import { getDashboard, getHealth } from './services/api'
+import SignIn from './pages/SignIn'
+import Register from './pages/Register'
+import { useLanguage } from './context/LanguageContext'
+import { fetchCurrentUser, getDashboard, getHealth, getStoredUser, logoutUser } from './services/api'
 
 function App() {
+  const navigate = useNavigate()
+  const { t, setLang } = useLanguage()
   const [showIntro, setShowIntro] = useState(true)
   const [profileOpen, setProfileOpen] = useState(false)
   const [theme, setTheme] = useState(() => localStorage.getItem('sb-theme') || 'light')
+  const [user, setUser] = useState(() => getStoredUser())
   const [dashboard, setDashboard] = useState(null)
   const [health, setHealth] = useState(null)
   const [toast, setToast] = useState(null)
@@ -29,17 +36,41 @@ function App() {
 
   const refreshData = useCallback(() => {
     getHealth().then(setHealth).catch(() => setHealth({ status: 'OFFLINE' }))
-    getDashboard().then(setDashboard)
-  }, [])
+    getDashboard().then((data) => {
+      setDashboard(data)
+      if (data?.profile?.uiLanguage && !localStorage.getItem('sb-ui-lang')) {
+        setLang(data.profile.uiLanguage)
+      }
+    })
+  }, [setLang])
 
   useEffect(() => {
-    refreshData()
-  }, [refreshData])
+    fetchCurrentUser().then((verifiedUser) => {
+      if (verifiedUser) {
+        setUser(verifiedUser)
+        if (verifiedUser.uiLanguage) setLang(verifiedUser.uiLanguage)
+      }
+      refreshData()
+    })
+  }, [refreshData, setLang])
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme)
     localStorage.setItem('sb-theme', theme)
   }, [theme])
+
+  const handleAuthSuccess = (signedInUser) => {
+    setUser(signedInUser)
+    refreshData()
+  }
+
+  const handleSignOut = async () => {
+    await logoutUser()
+    setUser(null)
+    notify(t('toasts.signedOut'), 'info')
+    refreshData()
+    navigate('/signin')
+  }
 
   return (
     <div className="app-shell">
@@ -48,16 +79,26 @@ function App() {
       <div className={`app-content ${showIntro ? 'app-behind-intro' : 'app-revealed'}`}>
         <Header
           stats={dashboard}
+          user={user}
           theme={theme}
-          onToggleTheme={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+          onToggleTheme={() => setTheme((th) => (th === 'light' ? 'dark' : 'light'))}
           onReplayIntro={() => setShowIntro(true)}
           onOpenProfile={() => setProfileOpen(true)}
+          onSignOut={handleSignOut}
         />
 
         <Routes>
           <Route
             path="/"
             element={<Dashboard dashboard={dashboard} health={health} onRefresh={refreshData} notify={notify} />}
+          />
+          <Route
+            path="/signin"
+            element={<SignIn onAuthSuccess={handleAuthSuccess} notify={notify} />}
+          />
+          <Route
+            path="/register"
+            element={<Register onAuthSuccess={handleAuthSuccess} notify={notify} />}
           />
           <Route
             path="/lessons"
@@ -87,8 +128,8 @@ function App() {
             path="*"
             element={
               <main className="page">
-                <h1>Page not found</h1>
-                <Link className="button primary" to="/">Return to Dashboard</Link>
+                <h1>{t('common.notFoundTitle')}</h1>
+                <Link className="button primary" to="/">{t('common.returnDashboard')}</Link>
               </main>
             }
           />
@@ -97,13 +138,15 @@ function App() {
         <footer className="footer">
           <div className="footer-inner">
             <div>
-              <b>SignBridge</b>
-              <span>Breaking communication barriers, one sign at a time.</span>
+              <b>{t('brand')}</b>
+              <span>{t('tagline')}</span>
             </div>
-            <small>Full-Stack Sign Language Learning Assistant · React + Spring Boot + MySQL/H2</small>
+            <small>{t('footerTech')}</small>
           </div>
         </footer>
       </div>
+
+      <AiVoiceAssistant displayName={user?.displayName || dashboard?.profile?.displayName} />
 
       {profileOpen && (
         <ProfileModal
